@@ -65,7 +65,6 @@ import ghidra.app.plugin.core.analysis.DecompilerFunctionAnalyzer;
 import ghidra.app.script.GhidraScript;
 import ghidra.app.services.Analyzer;
 import ghidra.app.services.GraphDisplayBroker;
-import ghidra.app.util.NamespaceUtils;
 import ghidra.app.util.bin.format.dwarf.DWARFFunctionImporter;
 import ghidra.app.util.bin.format.dwarf.DWARFProgram;
 import ghidra.app.util.bin.format.dwarf.sectionprovider.DWARFSectionProvider;
@@ -423,10 +422,27 @@ public class RecoverClassesFromRTTIScript extends GhidraScript {
 				return ("This program does not appear to contain RTTI.");
 			}
 
-			// then check to see if the special typeinfo namespace is in external space
-			// if so then relocations are present and have not been fixed up because when fixed up
-			// the namespace gets moved to inside program space
-			if (isExternalSpecialVtable("__cxxabiv1::__class_type_info::vtable")) {
+			// Verify that demangling and relocation processing has completed.
+
+			// Determine if 'vtable for __cxxabiv1::__class_type_info' is external (mangled: '_ZTVN10__cxxabiv116__enum_type_infoE')
+			ExternalLocation extLoc = currentProgram.getExternalManager()
+					.getUniqueExternalLocation((String) null,
+						"_ZTVN10__cxxabiv116__enum_type_infoE");
+			if (extLoc == null) {
+				return new String(); // assume static link
+			}
+
+			boolean foundLocal = false;
+			for (Symbol s : getSymbols("_ZTVN10__cxxabiv116__enum_type_infoE", null)) {
+				if (s.isPrimary()) {
+					return "This program's symbols do not appear to be properly demangled";
+				}
+				if (!s.isExternal()) {
+					foundLocal = true;
+				}
+			}
+
+			if (!foundLocal) {
 				return ("This program's relocations were not correctly fixed so the script cannot " +
 					"continue. If this program is mingw this is a known issue and " +
 					"will be fixed in a later release. For all other gcc programs please " +
@@ -440,7 +456,6 @@ public class RecoverClassesFromRTTIScript extends GhidraScript {
 		}
 
 		return new String();
-
 	}
 
 	/**
@@ -1621,26 +1636,8 @@ public class RecoverClassesFromRTTIScript extends GhidraScript {
 	private boolean containsClassTypeinfoSymbol() {
 
 		SymbolTable symbolTable = currentProgram.getSymbolTable();
-		SymbolIterator symbolIterator =
-			symbolTable.getSymbolIterator("*class_type_info*", true);
+		SymbolIterator symbolIterator = symbolTable.getSymbolIterator("*class_type_info*", true);
 		return symbolIterator.hasNext();
 
 	}
-
-	private boolean isExternalSpecialVtable(String path)
-			throws CancelledException {
-
-		// try exact namespace path if there is one
-		List<Symbol> symbols = NamespaceUtils.getSymbols(path, currentProgram);
-
-		for (Symbol symbol : symbols) {
-			monitor.checkCancelled();
-			if (symbol.isExternal()) {
-				return true;
-			}
-		}
-
-		return false;
-	}
-
 }
